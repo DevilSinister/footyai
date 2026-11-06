@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../services/feature_service.dart';
 import '../theme.dart';
 import '../widgets/clip_video_player.dart';
 
@@ -23,8 +24,13 @@ class MatchEvent {
   factory MatchEvent.fromJson(Map<String, dynamic> json) {
     final type = (json['eventType'] ?? json['type'] ?? '').toString();
     final teamName = (json['teamName'] ?? 'team 1').toString();
-    final jerseyNumber = json['jerseyNumber'] ?? json['detectedJerseyNo'];
-    final playerName = json['playerName'] ?? json['detectedPlayerName'];
+    // The occurrence row's own player first: it is the event's primary actor
+    // (scorer, passer). The event-level fields came from the event's last row
+    // on servers before 2026-11-07, i.e. the assister on a goal.
+    final jerseyNumber = json['detectedJerseyNo'] ?? json['jerseyNumber'];
+    final playerName = json['detectedPlayerName'] ?? json['playerName'];
+    final receiverNumber = json['receiverJerseyNo'];
+    final receiverName = json['receiverName'];
     final rawStartTime = json['startTime'] ?? json['time'] ?? '';
     final rawEndTime = json['endTime'] ?? '';
 
@@ -37,6 +43,8 @@ class MatchEvent {
         type,
         jerseyNumber?.toString(),
         playerName?.toString(),
+        receiverNumber: receiverNumber?.toString(),
+        receiverName: receiverName?.toString(),
       ),
       detail: (json['description'] ?? json['eventName'] ?? json['detail'])
           ?.toString(),
@@ -46,13 +54,35 @@ class MatchEvent {
     );
   }
 
+  /// "#8 Modric", "#8", "Modric", or '' when nothing is known.
+  static String _playerLabel(String? jerseyNumber, String? playerName) {
+    final number = (jerseyNumber ?? '').trim();
+    final name = (playerName ?? '').trim();
+    if (number.isEmpty) return name.isEmpty ? '' : _titleCase(name);
+    return name.isEmpty ? '#$number' : '#$number ${_titleCase(name)}';
+  }
+
   static String _eventTitle(
     String teamName,
     String type,
     String? jerseyNumber,
-    String? playerName,
-  ) {
+    String? playerName, {
+    String? receiverNumber,
+    String? receiverName,
+  }) {
     final cleanTeam = teamName.trim().isEmpty ? 'team 1' : teamName.trim();
+    if (type == 'pass' || type == 'cross') {
+      // Names appear when features.yaml passer_name is on.
+      final passer = _playerLabel(jerseyNumber, playerName);
+      final receiver = _playerLabel(receiverNumber, receiverName);
+      final what = type == 'pass' ? 'pass' : 'cross';
+      if (passer.isEmpty && receiver.isEmpty) {
+        return '${_titleCase(cleanTeam)} $what';
+      }
+      return '${_titleCase(cleanTeam)} $what: '
+          '${passer.isEmpty ? 'unknown' : passer} → '
+          '${receiver.isEmpty ? 'unknown' : receiver}';
+    }
     if (type == 'goal') {
       final number = (jerseyNumber ?? '').trim();
       final name = (playerName ?? '').trim();
@@ -109,13 +139,6 @@ class AIMatchSummary extends StatefulWidget {
 }
 
 class _AIMatchSummaryState extends State<AIMatchSummary> {
-  /// Event types kept out of the Match Events list. Passes and saves follow
-  /// the highlights page (match_highlights_list.dart). Shots are shots on
-  /// target: the backend records and counts them (`shots_on_target` in the
-  /// job result) but, by the owner's decision (2026-09-24), this page does
-  /// not list them.
-  static const _recordedOnlyTypes = {'pass', 'save', 'shot'};
-
   List<MatchEvent> _events = [];
   String _teamAName = 'Team A';
   String _teamBName = 'Team B';
@@ -138,7 +161,12 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
     final dynamic matchId = args?['matchId'];
     if (matchId == null) return;
 
-    final matchData = await ApiService.fetchMatchSummary(matchId.toString());
+    final results = await Future.wait([
+      ApiService.fetchMatchSummary(matchId.toString()),
+      FeatureService.load(),
+    ]);
+    final matchData = results[0] as Map<String, dynamic>?;
+    final features = results[1] as FeatureFlags;
     if (matchData == null || !mounted) return;
 
     final eventsRaw = (matchData['events'] as List<dynamic>?) ?? const [];
@@ -172,6 +200,14 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
       }
     }
 
+    // A pass's receiver is its second occurrence row (role "receiver").
+    final receiverByEventId = <dynamic, Map<String, dynamic>>{};
+    for (final item in occurByRaw) {
+      if (item is Map<String, dynamic> && item['role'] == 'receiver') {
+        receiverByEventId[item['eventId']] = item;
+      }
+    }
+
     final events = <MatchEvent>[];
     // The backend stores one occurrence per participant (a pass has a passer
     // and a receiver), so the first row of each event is its primary actor and
@@ -180,19 +216,24 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
     for (final item in occurByRaw) {
       if (item is! Map<String, dynamic>) continue;
       final eventObj = eventById[item['eventId']] ?? <String, dynamic>{};
-      // Passes, saves and shots are recorded (they stay in the database and
-      // the event counts) but are not listed here. This is decided at display
-      // time, so it applies to matches analysed before the change too.
+      // Which event types are listed comes from the server's features.yaml
+      // (FeatureService). Decided at display time, so it applies to matches
+      // analysed before a switch changed too.
       final type = (eventObj['eventType'] ?? '').toString().toLowerCase();
-      if (_recordedOnlyTypes.contains(type)) continue;
+      if (!features.shows(type)) continue;
       if (!seenEventIds.add(item['eventId'])) continue;
       final playId = (item['playId'] as num?)?.toInt();
+      final receiver = receiverByEventId[item['eventId']];
       events.add(
         MatchEvent.fromJson({
           ...eventObj,
           ...item,
           'teamName':
               playTeamNameById[playId] ?? eventObj['teamName'] ?? 'team 1',
+          if (receiver != null) ...{
+            'receiverJerseyNo': receiver['detectedJerseyNo'],
+            'receiverName': receiver['detectedPlayerName'],
+          },
         }),
       );
     }

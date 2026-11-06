@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import '../models/match_highlight.dart';
 import '../services/api_service.dart';
+import '../services/feature_service.dart';
 import '../services/session_service.dart';
 import '../widgets/clip_video_player.dart';
 
@@ -14,10 +15,33 @@ class MatchHighlightsList extends StatefulWidget {
 
 class _MatchHighlightsListState extends State<MatchHighlightsList> {
   String _selectedFilter = 'All';
-  // Only "All" and "Goals" (owner decision 2026-09-24). Passes and saves are
-  // recorded by the backend (events table, event counts) but are not
-  // highlights: they get no clip and no row here. See _filteredHighlights.
-  final List<String> _filters = ['All', 'Goals'];
+  // Which event types appear is decided by the server's features.yaml
+  // (FeatureService), so a switch needs no new APK.
+  FeatureFlags _features = FeatureFlags.fallback;
+
+  /// Filter chip label for each highlight category, in display order.
+  static const _filterLabels = {
+    'goal': 'Goals',
+    'foul': 'Fouls',
+    'card': 'Cards',
+    'shot': 'Shots',
+    'penalty': 'Penalties',
+    'cross': 'Crosses',
+  };
+
+  /// "All" plus one chip per switched-on category that has a highlight.
+  List<String> get _filters {
+    final present = _visibleHighlights
+        .map((highlight) => highlight.type.toLowerCase())
+        .toSet();
+    return [
+      'All',
+      for (final entry in _filterLabels.entries)
+        if (present.contains(entry.key) ||
+            (entry.key == 'goal' && _features.shows('goal')))
+          entry.value,
+    ];
+  }
 
   List<MatchHighlight> _highlights = [];
   _MatchSummaryInfo _summaryInfo = const _MatchSummaryInfo(
@@ -43,6 +67,7 @@ class _MatchHighlightsListState extends State<MatchHighlightsList> {
       final userId = await SessionService.getUserId();
       final summary = await ApiService.fetchLatestMatchSummary(userId: userId);
       final highlights = await ApiService.fetchHighlights(userId: userId);
+      final features = await FeatureService.load();
 
       if (!mounted) return;
       setState(() {
@@ -58,6 +83,8 @@ class _MatchHighlightsListState extends State<MatchHighlightsList> {
               )
             : _MatchSummaryInfo.fromSummary(summary);
         _highlights = highlights;
+        _features = features;
+        if (!_filters.contains(_selectedFilter)) _selectedFilter = 'All';
         _isLoading = false;
         _error = null;
       });
@@ -405,6 +432,16 @@ class _MatchHighlightsListState extends State<MatchHighlightsList> {
     switch (filter) {
       case 'Goals':
         return Icons.sports_soccer;
+      case 'Fouls':
+        return Icons.sports;
+      case 'Cards':
+        return Icons.style;
+      case 'Shots':
+        return Icons.gps_fixed;
+      case 'Penalties':
+        return Icons.adjust;
+      case 'Crosses':
+        return Icons.call_split;
       default:
         return Icons.list;
     }
@@ -675,27 +712,43 @@ class _MatchHighlightsListState extends State<MatchHighlightsList> {
     );
   }
 
-  /// Event types that are recorded but never listed as highlights. The backend
-  /// cuts no clip for either (highlights/segments.py, CLIP_EVENT_TYPES):
-  /// a match holds hundreds of passes, and a save is the end of a shot that
-  /// already has its own highlight.
-  static const _recordedOnlyTypes = {'pass', 'save'};
+  /// Event types never listed on this page, whatever the switches say. The
+  /// backend cuts no clip for either (highlights/segments.py,
+  /// CLIP_EVENT_TYPES): a match holds hundreds of passes, and a save is the end
+  /// of a shot that already has its own highlight. When switched on they are
+  /// listed on the match summary's Match Events instead.
+  static const _noClipTypes = {'pass', 'save'};
+
+  /// Whether the server's switches show this highlight's category. Highlight
+  /// types are display categories: both card colours are "card".
+  bool _isSwitchedOn(MatchHighlight highlight) {
+    final type = highlight.type.toLowerCase();
+    if (type == 'card') {
+      return _features.shows('yellow_card') || _features.shows('red_card');
+    }
+    return _features.shows(type);
+  }
+
+  List<MatchHighlight> get _visibleHighlights => _highlights
+      .where(
+        (highlight) =>
+            !_noClipTypes.contains(highlight.type.toLowerCase()) &&
+            _isSwitchedOn(highlight),
+      )
+      .toList();
 
   List<MatchHighlight> get _filteredHighlights {
-    final highlights = _highlights
-        .where(
-          (highlight) =>
-              !_recordedOnlyTypes.contains(highlight.type.toLowerCase()),
+    final highlights = _visibleHighlights;
+    if (_selectedFilter == 'All') return highlights;
+    final category = _filterLabels.entries
+        .firstWhere(
+          (entry) => entry.value == _selectedFilter,
+          orElse: () => const MapEntry('', ''),
         )
+        .key;
+    return highlights
+        .where((highlight) => highlight.type.toLowerCase() == category)
         .toList();
-
-    if (_selectedFilter == 'Goals') {
-      return highlights
-          .where((highlight) => highlight.type.toLowerCase() == 'goal')
-          .toList();
-    }
-    // "All": goals, shots, crosses, penalties, fouls and cards.
-    return highlights;
   }
 }
 
