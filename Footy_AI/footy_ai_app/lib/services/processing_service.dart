@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import '../models/team_option.dart';
 
 class ProcessingService {
   static String get _processingBaseUrl => AppConfig.processingApiBaseUrl;
@@ -105,10 +106,46 @@ class ProcessingService {
     }
   }
 
+  static Future<List<TeamOption>>? _teams;
+
+  /// Teams with a squad in the database, fetched once per app run.
+  ///
+  /// A failed fetch is not kept, so the next call retries.
+  static Future<List<TeamOption>> listTeams() {
+    final cached = _teams;
+    if (cached != null) return cached;
+    final future = _fetchTeams();
+    _teams = future;
+    future.catchError((Object _) {
+      if (identical(_teams, future)) _teams = null;
+      return const <TeamOption>[];
+    });
+    return future;
+  }
+
+  static Future<List<TeamOption>> _fetchTeams() async {
+    final response = await http
+        .get(
+          Uri.parse('$_processingBaseUrl/api/teams'),
+          headers: const {'Accept': 'application/json'},
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Server returned ${response.statusCode} for the team list.',
+      );
+    }
+    return (jsonDecode(response.body) as List<dynamic>)
+        .whereType<Map<String, dynamic>>()
+        .map(TeamOption.fromJson)
+        .toList();
+  }
+
+  /// Confirms the two teams picked from the database list, by id.
   static Future<bool> confirmTeams({
     required String jobId,
-    required String team1Name,
-    required String team2Name,
+    required TeamOption team1,
+    required TeamOption team2,
   }) async {
     try {
       lastError = null;
@@ -122,8 +159,10 @@ class ProcessingService {
               'Accept': 'application/json',
             },
             body: jsonEncode({
-              'team_1_name': team1Name,
-              'team_2_name': team2Name,
+              'team_1_id': team1.id,
+              'team_2_id': team2.id,
+              'team_1_name': team1.name,
+              'team_2_name': team2.name,
             }),
           )
           .timeout(const Duration(seconds: 30));

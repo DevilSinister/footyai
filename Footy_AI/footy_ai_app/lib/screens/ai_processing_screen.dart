@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../config/app_config.dart';
+import '../models/team_option.dart';
 import '../services/processing_service.dart';
 import '../theme.dart';
+import '../widgets/kit_sample_viewer.dart';
+import '../widgets/team_picker_sheet.dart';
 
 class AIProcessingScreen extends StatefulWidget {
   const AIProcessingScreen({super.key});
@@ -21,8 +24,9 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
   String? _jobId;
   String? _error;
   List<Map<String, dynamic>> _teamCandidates = const [];
-  final _teamOneController = TextEditingController();
-  final _teamTwoController = TextEditingController();
+  // Picked from the database list (index 0 = kit 1), never typed.
+  final List<TeamOption?> _selectedTeams = [null, null];
+  bool _openingPicker = false;
   bool _isConfirming = false;
   bool _pollingStarted = false;
   bool _pollInFlight = false;
@@ -38,6 +42,8 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
     if (_jobId != null && !_pollingStarted) {
       _pollingStarted = true;
       _startPolling();
+      // Fetched while the server samples the kits, so the list is ready.
+      ProcessingService.listTeams().ignore();
     }
   }
 
@@ -122,15 +128,51 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
     }
   }
 
+  Future<void> _pickTeam(int index) async {
+    if (_openingPicker) return;
+    _openingPicker = true;
+    try {
+      List<TeamOption> teams;
+      try {
+        teams = await ProcessingService.listTeams();
+      } catch (error) {
+        if (!mounted) return;
+        setState(
+          () => _error =
+              'The team list could not be loaded. Check the server connection and try again.',
+        );
+        return;
+      }
+      if (!mounted) return;
+      final other = _selectedTeams[1 - index];
+      final picked = await showTeamPicker(
+        context,
+        teams: teams,
+        title: 'Team wearing kit ${index + 1}',
+        excludeId: other?.id,
+      );
+      if (!mounted || picked == null) return;
+      setState(() {
+        _selectedTeams[index] = picked;
+        _error = null;
+      });
+    } finally {
+      _openingPicker = false;
+    }
+  }
+
   Future<void> _confirmTeams() async {
-    final first = _teamOneController.text.trim();
-    final second = _teamTwoController.text.trim();
-    if (first.isEmpty || second.isEmpty) {
-      setState(() => _error = 'Enter a name for both detected teams.');
+    final first = _selectedTeams[0];
+    final second = _selectedTeams[1];
+    if (first == null || second == null) {
+      setState(
+        () => _error =
+            'Choose the team for kit ${first == null ? 1 : 2} from the list.',
+      );
       return;
     }
-    if (first.toLowerCase() == second.toLowerCase()) {
-      setState(() => _error = 'Enter two different team names.');
+    if (first.id == second.id) {
+      setState(() => _error = 'Choose a different team for each kit.');
       return;
     }
     final jobId = _jobId;
@@ -141,8 +183,8 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
     });
     final confirmed = await ProcessingService.confirmTeams(
       jobId: jobId,
-      team1Name: first,
-      team2Name: second,
+      team1: first,
+      team2: second,
     );
     if (!mounted) return;
     setState(() => _isConfirming = false);
@@ -161,18 +203,27 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
     _startPolling();
   }
 
-  String _imageUrl(Map<String, dynamic> candidate) {
-    final path = candidate['sample_image']?.toString() ?? '';
-    return path.startsWith('http')
-        ? path
-        : '${AppConfig.processingApiBaseUrl}$path';
+  /// Every player image of a kit; older servers send only `sample_image`.
+  List<String> _imageUrls(Map<String, dynamic> candidate) {
+    final paths = (candidate['sample_images'] as List<dynamic>? ?? const [])
+        .map((path) => path.toString())
+        .where((path) => path.isNotEmpty)
+        .toList();
+    if (paths.isEmpty) {
+      final single = candidate['sample_image']?.toString() ?? '';
+      if (single.isNotEmpty) paths.add(single);
+    }
+    return [
+      for (final path in paths)
+        path.startsWith('http')
+            ? path
+            : '${AppConfig.processingApiBaseUrl}$path',
+    ];
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
-    _teamOneController.dispose();
-    _teamTwoController.dispose();
     super.dispose();
   }
 
@@ -204,7 +255,7 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
                 const SizedBox(height: 8),
                 Text(
                   waitingForNames
-                      ? 'Use the player images below to name the two teams. We use the detected kit colors automatically.'
+                      ? 'Pick each team from the list using the player images. If both images show the same team, tap "Another player" on the wrong one until it shows the other kit.'
                       : 'Your video is being analyzed. This page will update as each stage completes.',
                   style: const TextStyle(
                     color: AppColors.textSecondary,
@@ -220,9 +271,9 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ] else ...[
-                  _candidateInput(0, _teamOneController, 'Team 1'),
-                  const SizedBox(height: 16),
-                  _candidateInput(1, _teamTwoController, 'Team 2'),
+                  _candidateInput(0),
+                  const SizedBox(height: 20),
+                  _candidateInput(1),
                   const SizedBox(height: 24),
                   FilledButton(
                     onPressed: _isConfirming ? null : _confirmTeams,
@@ -258,45 +309,78 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
     );
   }
 
-  Widget _candidateInput(
-    int index,
-    TextEditingController controller,
-    String fallbackLabel,
-  ) {
+  Widget _candidateInput(int index) {
     final candidate = index < _teamCandidates.length
         ? _teamCandidates[index]
         : null;
-    final label = candidate?['label']?.toString() ?? fallbackLabel;
+    final kit = index + 1;
+    final selected = _selectedTeams[index];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (candidate != null)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Image.network(
-                _imageUrl(candidate),
-                // The server sends a 16:9 view zoomed out around the player with
-                // their box drawn on. `cover` would crop that box away.
-                fit: BoxFit.contain,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (_, _, _) => const ColoredBox(
-                  color: Colors.white,
-                  child: Center(child: Icon(Icons.person_outline, size: 44)),
-                ),
-              ),
-            ),
+          KitSampleViewer(
+            // A new job's images must start again at the first one.
+            key: ValueKey('kit-$kit-${_jobId ?? ''}'),
+            imageUrls: _imageUrls(candidate),
+            kitNumber: kit,
           ),
         const SizedBox(height: 10),
-        TextField(
-          controller: controller,
-          maxLength: 100,
-          textCapitalization: TextCapitalization.words,
-          decoration: InputDecoration(
-            labelText: '$label name',
-            hintText: 'e.g. Liverpool',
-            border: const OutlineInputBorder(),
+        Semantics(
+          button: true,
+          label: selected == null
+              ? 'Choose the team wearing kit $kit'
+              : 'Kit $kit is ${selected.name}. Change team',
+          excludeSemantics: true,
+          child: InkWell(
+            key: ValueKey('pick-team-$kit'),
+            onTap: _isConfirming ? null : () => _pickTeam(index),
+            borderRadius: BorderRadius.circular(4),
+            child: InputDecorator(
+              isEmpty: selected == null,
+              decoration: InputDecoration(
+                labelText: 'Team · kit $kit',
+                hintText: 'Search teams, e.g. Liverpool',
+                border: const OutlineInputBorder(),
+                enabledBorder: selected == null
+                    ? null
+                    : const OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppColors.primary,
+                          width: 2,
+                        ),
+                      ),
+                suffixIcon: Icon(
+                  selected == null ? Icons.search : Icons.check_circle,
+                  color: selected == null
+                      ? AppColors.textSecondary
+                      : AppColors.primary,
+                ),
+              ),
+              child: selected == null
+                  ? null
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            selected.name,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (selected.shortCode != null)
+                          Text(
+                            selected.shortCode!,
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
           ),
         ),
       ],
