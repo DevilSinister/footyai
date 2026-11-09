@@ -61,6 +61,36 @@ void main() {
       expect(event.title, 'Real Madrid — #7 Vinicius Junior scored');
     });
 
+    test('a foul names fouler and fouled', () {
+      final event = MatchEvent.fromJson({
+        'eventType': 'foul',
+        'teamName': 'levante',
+        'detectedJerseyNo': 4,
+        'detectedPlayerName': 'adrián de la fuente',
+        'receiverJerseyNo': 16,
+        'receiverName': 'isaac romero',
+      });
+      expect(
+        event.title,
+        'Levante foul by #4 Adrián De La Fuente on #16 Isaac Romero',
+      );
+    });
+
+    test('events without a team read as their type', () {
+      expect(MatchEvent.fromJson({'eventType': 'corner'}).title, 'Corner');
+      expect(MatchEvent.fromJson({'eventType': 'free_kick'}).title, 'Free kick');
+      expect(MatchEvent.fromJson({'eventType': 'foul'}).title, 'Foul');
+      expect(
+        MatchEvent.fromJson({
+          'eventType': 'yellow_card',
+          'teamName': 'sevilla',
+          'detectedJerseyNo': 24,
+          'detectedPlayerName': 'youssouf fofana',
+        }).title,
+        'Yellow card: #24 Youssouf Fofana (Sevilla)',
+      );
+    });
+
     test('goals are unchanged', () {
       final event = MatchEvent.fromJson({
         'eventType': 'goal',

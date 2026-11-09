@@ -717,7 +717,16 @@ class _MatchHighlightsListState extends State<MatchHighlightsList> {
   /// CLIP_EVENT_TYPES): a match holds hundreds of passes, and a save is the end
   /// of a shot that already has its own highlight. When switched on they are
   /// listed on the match summary's Match Events instead.
-  static const _noClipTypes = {'pass', 'save'};
+  static const _noClipTypes = {
+    'pass',
+    'save',
+    // Set pieces from the spotting model: listed in Match Events only.
+    'corner',
+    'offside',
+    'free kick',
+    'free_kick',
+    'substitution',
+  };
 
   /// Whether the server's switches show this highlight's category. Highlight
   /// types are display categories: both card colours are "card".

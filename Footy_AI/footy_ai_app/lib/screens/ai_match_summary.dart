@@ -23,7 +23,9 @@ class MatchEvent {
 
   factory MatchEvent.fromJson(Map<String, dynamic> json) {
     final type = (json['eventType'] ?? json['type'] ?? '').toString();
-    final teamName = (json['teamName'] ?? 'team 1').toString();
+    // Empty when the server knows no team (events found by the spotting model
+    // alone: corners, offsides, some fouls).
+    final teamName = (json['teamName'] ?? '').toString();
     // The occurrence row's own player first: it is the event's primary actor
     // (scorer, passer). The event-level fields came from the event's last row
     // on servers before 2026-11-07, i.e. the assister on a goal.
@@ -70,18 +72,15 @@ class MatchEvent {
     String? receiverNumber,
     String? receiverName,
   }) {
-    final cleanTeam = teamName.trim().isEmpty ? 'team 1' : teamName.trim();
+    final team = teamName.trim().isEmpty ? '' : _titleCase(teamName.trim());
+    final player = _playerLabel(jerseyNumber, playerName);
+    final other = _playerLabel(receiverNumber, receiverName);
     if (type == 'pass' || type == 'cross') {
       // Names appear when features.yaml passer_name is on.
-      final passer = _playerLabel(jerseyNumber, playerName);
-      final receiver = _playerLabel(receiverNumber, receiverName);
-      final what = type == 'pass' ? 'pass' : 'cross';
-      if (passer.isEmpty && receiver.isEmpty) {
-        return '${_titleCase(cleanTeam)} $what';
-      }
-      return '${_titleCase(cleanTeam)} $what: '
-          '${passer.isEmpty ? 'unknown' : passer} → '
-          '${receiver.isEmpty ? 'unknown' : receiver}';
+      final what = team.isEmpty ? _sentenceCase(type) : '$team $type';
+      if (player.isEmpty && other.isEmpty) return what;
+      return '$what: ${player.isEmpty ? 'unknown' : player} → '
+          '${other.isEmpty ? 'unknown' : other}';
     }
     if (type == 'goal') {
       final number = (jerseyNumber ?? '').trim();
@@ -91,10 +90,33 @@ class MatchEvent {
           : name.isEmpty
           ? ' — #$number'
           : ' — #$number ${_titleCase(name)}';
-      return '${_titleCase(cleanTeam)}$scorer scored';
+      return team.isEmpty ? 'Goal$scorer' : '$team$scorer scored';
     }
-    if (type == 'foul') return '${_titleCase(cleanTeam)} committed a foul';
-    return '${_titleCase(cleanTeam)} ${type.replaceAll('_', ' ')}';
+    if (type == 'foul') {
+      // Fouler and fouled appear when features.yaml fouler_name is on.
+      if (player.isEmpty) {
+        return team.isEmpty ? 'Foul' : '$team committed a foul';
+      }
+      final by = team.isEmpty ? 'Foul by $player' : '$team foul by $player';
+      return other.isEmpty ? by : '$by on $other';
+    }
+    if (type == 'yellow_card' || type == 'red_card') {
+      final card = type == 'yellow_card' ? 'Yellow card' : 'Red card';
+      if (player.isNotEmpty) {
+        return team.isEmpty ? '$card: $player' : '$card: $player ($team)';
+      }
+      return team.isEmpty ? card : '$card for $team';
+    }
+    // Corners, offsides, free kicks, substitutions and anything newer.
+    final label = _sentenceCase(type);
+    return team.isEmpty ? label : '$label — $team';
+  }
+
+  /// "free_kick" -> "Free kick".
+  static String _sentenceCase(String type) {
+    final words = type.replaceAll('_', ' ').trim();
+    if (words.isEmpty) return 'Event';
+    return words[0].toUpperCase() + words.substring(1).toLowerCase();
   }
 
   static String _titleCase(String value) {
@@ -200,10 +222,12 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
       }
     }
 
-    // A pass's receiver is its second occurrence row (role "receiver").
+    // The other player of a two-player event: a pass's receiver, a foul's
+    // fouled player (occurrence role "receiver" / "fouled").
     final receiverByEventId = <dynamic, Map<String, dynamic>>{};
     for (final item in occurByRaw) {
-      if (item is Map<String, dynamic> && item['role'] == 'receiver') {
+      if (item is Map<String, dynamic> &&
+          (item['role'] == 'receiver' || item['role'] == 'fouled')) {
         receiverByEventId[item['eventId']] = item;
       }
     }
@@ -228,8 +252,7 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
         MatchEvent.fromJson({
           ...eventObj,
           ...item,
-          'teamName':
-              playTeamNameById[playId] ?? eventObj['teamName'] ?? 'team 1',
+          'teamName': playTeamNameById[playId] ?? eventObj['teamName'] ?? '',
           if (receiver != null) ...{
             'receiverJerseyNo': receiver['detectedJerseyNo'],
             'receiverName': receiver['detectedPlayerName'],
