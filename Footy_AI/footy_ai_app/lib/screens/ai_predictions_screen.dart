@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../services/session_service.dart';
 import '../theme.dart';
+import '../widgets/match_score_header.dart';
 
 List<Map<String, dynamic>> sortMatchHistoryNewestFirst(
   Iterable<Map<String, dynamic>> matches,
@@ -178,11 +179,9 @@ class _AIPredictionsScreenState extends State<AIPredictionsScreen> {
 
   Widget _buildMatchTile(Map<String, dynamic> match) {
     final matchId = match['matchId'];
-    final location = (match['location'] ?? 'Unknown').toString();
     final matchDateRaw = (match['matchDate'] ?? '').toString();
     final date = DateTime.tryParse(matchDateRaw)?.toLocal();
     final dateText = date == null ? matchDateRaw : _formatShortDate(date);
-    final scoreline = matchScoreline(match);
 
     return Container(
       margin: const EdgeInsetsDirectional.only(bottom: 10),
@@ -204,59 +203,7 @@ class _AIPredictionsScreenState extends State<AIPredictionsScreen> {
           },
           child: Padding(
             padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(
-                    Icons.sports_soccer,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        scoreline,
-                        style: const TextStyle(
-                          fontFamily: 'Lexend',
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        location,
-                        style: TextStyle(
-                          fontFamily: 'Lexend',
-                          fontSize: 12,
-                          color: Colors.grey.shade700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        dateText,
-                        style: TextStyle(
-                          fontFamily: 'Lexend',
-                          fontSize: 11,
-                          color: Colors.grey.shade500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.chevron_right, color: AppColors.primary),
-              ],
-            ),
+            child: MatchScoreHeader.fromMatch(match, caption: dateText),
           ),
         ),
       ),

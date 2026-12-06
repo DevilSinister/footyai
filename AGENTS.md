@@ -7,6 +7,17 @@ Read this before touching any file in this repository.
 
 ## 1. Required languages (non-negotiable)
 
+### Presentation update (2026-12-06)
+
+- `AnalysisProgress` is shared by single-video and batch processing. It hides
+  internal stage/frame text, animates independently of the activity timeline,
+  retains real server percentages, and respects reduced motion. Only server
+  `detections` may announce goals or scoring teams.
+- `MatchScoreHeader` is shared by home/history/highlights/results. Match-list
+  responses include saved `teams` with names and scores. Crests use the pinned
+  public catalog in `lib/models/team_crests.dart`; missing/offline crests use
+  shield initials. Do not invent scores or substitute another team's crest.
+
 Every change must be written in the language that already owns that part of the tree.
 Do **not** introduce a new language, framework, or state-management library to solve a
 problem the existing stack can already solve.

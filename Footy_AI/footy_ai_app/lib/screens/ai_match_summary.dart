@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../services/feature_service.dart';
 import '../theme.dart';
+import '../widgets/match_score_header.dart';
 import '../widgets/clip_video_player.dart';
 import '../widgets/written_summary_card.dart';
 
@@ -374,65 +375,14 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
 
   Widget _buildScoreboard() {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: AppColors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey.shade100),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            Expanded(child: _buildTeamColumn(_teamAName, true)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Text(
-                '$_teamAScore - $_teamBScore',
-                style: const TextStyle(
-                  fontFamily: 'Lexend',
-                  fontSize: 34,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            Expanded(child: _buildTeamColumn(_teamBName, false)),
-          ],
-        ),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: MatchScoreHeader(
+        homeTeam: _teamAName,
+        awayTeam: _teamBName,
+        homeScore: _teamAScore,
+        awayScore: _teamBScore,
+        caption: 'Final score',
       ),
-    );
-  }
-
-  Widget _buildTeamColumn(String name, bool isHome) {
-    return Column(
-      children: [
-        Container(
-          width: 58,
-          height: 58,
-          decoration: BoxDecoration(
-            color: Colors.grey.shade100,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            isHome ? Icons.shield_outlined : Icons.shield,
-            size: 30,
-            color: Colors.grey.shade400,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontFamily: 'Lexend',
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
     );
   }
 

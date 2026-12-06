@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../widgets/clip_video_player.dart';
 import '../widgets/kit_sample_viewer.dart';
 import '../widgets/team_picker_sheet.dart';
+import '../widgets/analysis_progress.dart';
 
 class BatchAnalysisScreen extends StatefulWidget {
   const BatchAnalysisScreen({super.key, required this.batchId});
@@ -177,13 +178,15 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     final status = chunk['status'];
     final excluded = chunk['excluded'] == true;
     final clock = (chunk['clock'] as Map?)?['label'];
-    final progress = ((chunk['progress_percent'] as num?) ?? 0) / 100;
+    final progress =
+        num.tryParse('${chunk['progress_percent']}')?.toDouble() ?? 0;
     final scores = (chunk['score_sheet'] as List? ?? const [])
         .whereType<Map>()
         .map((team) => '${team['team_name']} ${team['score']}')
         .join(' · ');
-    return Card(
+    return Padding(
       key: ValueKey(id),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -193,12 +196,25 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
               chunk['name'] as String,
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            Text(excluded ? 'Excluded' : (chunk['stage'] ?? status).toString()),
+            if (excluded) const Text('Excluded'),
+            if (!excluded && status == 'awaiting_team_confirmation')
+              const Text('Choose the teams to continue'),
             if (!excluded && (clock != null || status == 'completed'))
               Text(clock != null ? 'Match clock $clock' : 'Using upload order'),
-            if (!excluded && status != 'failed' && status != 'completed') ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: progress.clamp(0.0, 1.0)),
+            if (!excluded &&
+                status != 'failed' &&
+                status != 'completed' &&
+                status != 'awaiting_team_confirmation') ...[
+              const SizedBox(height: 16),
+              AnalysisProgress(
+                status: status.toString(),
+                progress: progress,
+                compact: true,
+                connected: _error == null,
+                detections: (chunk['detections'] as List? ?? const [])
+                    .whereType<Map<String, dynamic>>()
+                    .toList(),
+              ),
             ],
             if (!excluded && status == 'awaiting_team_confirmation')
               _BatchTeamConfirmation(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../theme.dart';
+import '../widgets/match_score_header.dart';
 import '../models/match_highlight.dart';
 import '../services/api_service.dart';
 import '../services/feature_service.dart';
@@ -221,146 +222,14 @@ class _MatchHighlightsListState extends State<MatchHighlightsList> {
   Widget _buildMatchSummary() {
     final info = _summaryInfo;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildTeamLogo(info.homeTeam, true),
-              const SizedBox(width: 24),
-              Column(
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '${info.homeScore}',
-                        style: TextStyle(
-                          fontFamily: 'Lexend',
-                          fontSize: 36,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '-',
-                        style: TextStyle(
-                          fontFamily: 'Lexend',
-                          fontSize: 36,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary.withOpacity(0.5),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${info.awayScore}',
-                        style: TextStyle(
-                          fontFamily: 'Lexend',
-                          fontSize: 36,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Text(
-                      'FULL TIME',
-                      style: TextStyle(
-                        fontFamily: 'Lexend',
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 24),
-              _buildTeamLogo(info.awayTeam, false),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Text(
-            '${info.dateLabel} • ${info.location}',
-            style: const TextStyle(
-              fontFamily: 'Lexend',
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.auto_awesome,
-                size: 14,
-                color: AppColors.primary,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                info.statusLabel,
-                style: const TextStyle(
-                  fontFamily: 'Lexend',
-                  fontSize: 10,
-                  color: Colors.grey,
-                ),
-              ),
-            ],
-          ),
-        ],
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+      child: MatchScoreHeader(
+        homeTeam: info.homeTeam,
+        awayTeam: info.awayTeam,
+        homeScore: info.homeScore,
+        awayScore: info.awayScore,
+        caption: 'Final score · ${info.dateLabel}',
       ),
-    );
-  }
-
-  Widget _buildTeamLogo(String team, bool isHome) {
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: AppColors.white,
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4),
-            ],
-          ),
-          child: Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              color: Colors.grey[200],
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              isHome ? Icons.shield_outlined : Icons.shield,
-              size: 32,
-              color: Colors.grey[600],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          team,
-          style: const TextStyle(
-            fontFamily: 'Lexend',
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 2,
-            color: Colors.grey,
-          ),
-        ),
-      ],
     );
   }
 

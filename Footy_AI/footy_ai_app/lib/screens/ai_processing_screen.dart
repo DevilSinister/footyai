@@ -8,6 +8,7 @@ import '../services/processing_service.dart';
 import '../theme.dart';
 import '../widgets/kit_sample_viewer.dart';
 import '../widgets/team_picker_sheet.dart';
+import '../widgets/analysis_progress.dart';
 
 class AIProcessingScreen extends StatefulWidget {
   const AIProcessingScreen({super.key});
@@ -19,7 +20,7 @@ class AIProcessingScreen extends StatefulWidget {
 class _AIProcessingScreenState extends State<AIProcessingScreen> {
   Timer? _pollTimer;
   String _status = 'queued';
-  String _stage = 'Preparing upload';
+  List<Map<String, dynamic>> _detections = const [];
   int _progressPercent = 0;
   String? _jobId;
   String? _error;
@@ -90,7 +91,9 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
       );
       setState(() {
         _status = status;
-        _stage = (statusData['stage'] ?? _stage).toString();
+        _detections = (statusData['detections'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
         _progressPercent = (progress?.toInt() ?? _progressPercent).clamp(
           0,
           100,
@@ -197,7 +200,6 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
     }
     setState(() {
       _status = 'queued';
-      _stage = 'Team names confirmed';
       _progressPercent = 14;
     });
     _startPolling();
@@ -245,30 +247,30 @@ class _AIProcessingScreenState extends State<AIProcessingScreen> {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Text(
-                  waitingForNames ? 'Which team is each kit?' : _stage,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  waitingForNames
-                      ? 'Pick each team from the list using the player images. If both images show the same team, tap "Another player" on the wrong one until it shows the other kit.'
-                      : 'Your video is being analyzed. This page will update as each stage completes.',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                if (!waitingForNames) ...[
-                  LinearProgressIndicator(value: _progressPercent / 100),
-                  const SizedBox(height: 10),
+                if (waitingForNames) ...[
                   Text(
-                    '$_progressPercent% · $_status',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    'Which team is each kit?',
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Pick each team from the list using the player images. If both images show the same team, tap "Another player" on the wrong one until it shows the other kit.',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                ],
+                if (!waitingForNames) ...[
+                  AnalysisProgress(
+                    status: _status,
+                    progress: _progressPercent.toDouble(),
+                    detections: _detections,
+                    connected: _error == null,
                   ),
                 ] else ...[
                   _candidateInput(0),
