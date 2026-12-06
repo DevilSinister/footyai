@@ -18,6 +18,22 @@ void main() {
         retried = true;
         return http.Response('{"status":"queued"}', 202);
       }
+      if (request.url.path == '/api/batches/batch/summary') {
+        return http.Response(
+          jsonEncode({
+            'reelUrl': retried ? '/api/batches/batch/highlight' : null,
+            'teams': [
+              {'teamId': 1, 'teamName': 'Chelsea'},
+              {'teamId': 2, 'teamName': 'Everton'},
+            ],
+            'play': [
+              {'teamId': 1, 'score': 1},
+              {'teamId': 2, 'score': 0},
+            ],
+          }),
+          200,
+        );
+      }
       return http.Response(
         jsonEncode({
           'status': retried ? 'completed' : 'processing',
@@ -54,17 +70,16 @@ void main() {
         const MaterialApp(home: BatchAnalysisScreen(batchId: 'batch')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('1 of 2 videos analyzed'), findsOneWidget);
-      expect(find.text('Chelsea 1'), findsOneWidget);
-      expect(find.text('Match clock 05:20'), findsOneWidget);
-      expect(find.text('Open video results'), findsOneWidget);
+      expect(find.text('Video 2 of 2 needs attention'), findsOneWidget);
+      expect(find.text('Chelsea vs Everton'), findsOneWidget);
+      expect(find.text('Video needs a retry.'), findsOneWidget);
       expect(find.byType(ClipVideoPlayer), findsNothing);
 
       await tester.ensureVisible(find.text('Retry video'));
       await tester.tap(find.text('Retry video'));
       await tester.pumpAndSettle();
       expect(retried, isTrue);
-      expect(find.text('2 of 2 videos analyzed'), findsOneWidget);
+      expect(find.text('Video 2 of 2 needs attention'), findsNothing);
       expect(
         tester.widget<ClipVideoPlayer>(find.byType(ClipVideoPlayer)).clipPath,
         '/api/batches/batch/highlight',

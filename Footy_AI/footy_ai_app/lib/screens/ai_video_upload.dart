@@ -276,7 +276,7 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
                 if (hasBatch) ...[
                   const SizedBox(height: 12),
                   const Text(
-                    'Videos without a readable match clock use this order.',
+                    'Choose videos from the same match. They process in this order.',
                   ),
                   for (final (index, video) in _batch.indexed)
                     ListTile(

@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../services/processing_service.dart';
 import '../theme.dart';
 
 class WrittenSummaryCard extends StatefulWidget {
-  const WrittenSummaryCard({super.key, required this.matchId});
+  const WrittenSummaryCard({super.key, this.matchId, this.batchId})
+    : assert((matchId == null) != (batchId == null));
 
-  final String matchId;
+  final String? matchId;
+  final String? batchId;
 
   @override
   State<WrittenSummaryCard> createState() => _WrittenSummaryCardState();
@@ -23,7 +26,10 @@ class _WrittenSummaryCardState extends State<WrittenSummaryCard> {
       _error = null;
     });
     try {
-      final summary = await ApiService.generateWrittenSummary(widget.matchId);
+      final batchId = widget.batchId;
+      final summary = batchId != null
+          ? await ProcessingService.generateBatchRecap(batchId)
+          : await ApiService.generateWrittenSummary(widget.matchId!);
       if (!mounted) return;
       setState(() => _summary = summary);
     } catch (error) {
@@ -48,7 +54,7 @@ class _WrittenSummaryCardState extends State<WrittenSummaryCard> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Clip recap',
+                widget.batchId == null ? 'Clip recap' : 'Match recap',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
@@ -58,7 +64,7 @@ class _WrittenSummaryCardState extends State<WrittenSummaryCard> {
                 if (_loading) ...[
                   const LinearProgressIndicator(),
                   const SizedBox(height: 8),
-                  const Text('Writing a recap of this clip…'),
+                  const Text('Writing the recap…'),
                 ],
                 if (_error != null)
                   Text(

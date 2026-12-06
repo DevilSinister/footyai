@@ -115,6 +115,22 @@ class ProcessingService {
     return _batchResponse(response);
   }
 
+  static Future<Map<String, dynamic>> batchSummary(String batchId) async {
+    final response = await http
+        .get(Uri.parse('$_processingBaseUrl/api/batches/$batchId/summary'))
+        .timeout(const Duration(seconds: 30));
+    return _batchResponse(response);
+  }
+
+  static Future<String> generateBatchRecap(String batchId) async {
+    final response = await http
+        .post(
+          Uri.parse('$_processingBaseUrl/api/batches/$batchId/written-summary'),
+        )
+        .timeout(const Duration(seconds: 120));
+    return _batchResponse(response)['summary'] as String;
+  }
+
   static Map<String, dynamic> _batchResponse(http.Response response) {
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return jsonDecode(response.body) as Map<String, dynamic>;

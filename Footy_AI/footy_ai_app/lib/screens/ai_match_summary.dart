@@ -7,6 +7,8 @@ import '../widgets/clip_video_player.dart';
 import '../widgets/written_summary_card.dart';
 
 class MatchEvent {
+  final Object? id;
+  final int? videoIndex;
   final String type;
   final String startTime;
   final String endTime;
@@ -15,6 +17,8 @@ class MatchEvent {
   final String? clipPath;
 
   MatchEvent({
+    this.id,
+    this.videoIndex,
     required this.type,
     required this.startTime,
     required this.endTime,
@@ -35,10 +39,13 @@ class MatchEvent {
     final playerName = json['detectedPlayerName'] ?? json['playerName'];
     final receiverNumber = json['receiverJerseyNo'];
     final receiverName = json['receiverName'];
-    final rawStartTime = json['startTime'] ?? json['time'] ?? '';
+    final rawStartTime =
+        json['startTime'] ?? json['timeSec'] ?? json['time'] ?? '';
     final rawEndTime = json['endTime'] ?? '';
 
     return MatchEvent(
+      id: json['eventId'],
+      videoIndex: json['videoIndex'] as int?,
       type: type,
       startTime: rawStartTime.toString(),
       endTime: rawEndTime.toString(),
@@ -140,7 +147,8 @@ class MatchEvent {
     if (raw.trim().isEmpty) return '';
     final parts = raw.split(':');
     if (parts.length >= 3) {
-      final minutes = int.tryParse(parts[1]) ?? 0;
+      final minutes =
+          (int.tryParse(parts[0]) ?? 0) * 60 + (int.tryParse(parts[1]) ?? 0);
       final seconds = double.tryParse(parts[2])?.floor() ?? 0;
       return '$minutes:${seconds.toString().padLeft(2, '0')}';
     }
@@ -156,7 +164,24 @@ class MatchEvent {
 }
 
 class AIMatchSummary extends StatefulWidget {
-  const AIMatchSummary({super.key});
+  const AIMatchSummary({
+    super.key,
+    this.batchId,
+    this.batchStatus,
+    this.batchSummary,
+    this.bottomBar,
+    this.queueActions,
+    this.onRetryReel,
+    this.batchError,
+  });
+
+  final String? batchId;
+  final String? batchStatus;
+  final Map<String, dynamic>? batchSummary;
+  final Widget? bottomBar;
+  final Widget? queueActions;
+  final VoidCallback? onRetryReel;
+  final String? batchError;
 
   @override
   State<AIMatchSummary> createState() => _AIMatchSummaryState();
@@ -169,7 +194,11 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
   int _teamAScore = 0;
   int _teamBScore = 0;
   bool _loaded = false;
-  String? _recapMatchId;
+  bool _ready = false;
+  String? _error;
+  String? _matchId;
+  String? _reelUrl;
+  FeatureFlags? _features;
 
   @override
   void didChangeDependencies() {
@@ -180,20 +209,38 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
     }
   }
 
-  Future<void> _loadMatchEvents() async {
-    final args =
-        ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-    final dynamic matchId = args?['matchId'];
-    if (matchId == null) return;
+  @override
+  void didUpdateWidget(covariant AIMatchSummary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final data = widget.batchSummary;
+    final features = _features;
+    if (data != null && features != null && data != oldWidget.batchSummary) {
+      _applySummary(data, features);
+    }
+  }
 
+  Future<void> _loadMatchEvents() async {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    _matchId = widget.batchId == null && args is Map
+        ? args['matchId']?.toString()
+        : null;
     final results = await Future.wait([
-      ApiService.fetchMatchSummary(matchId.toString()),
+      if (_matchId case final id?) ApiService.fetchMatchSummary(id),
       FeatureService.load(),
     ]);
-    final matchData = results[0] as Map<String, dynamic>?;
-    final features = results[1] as FeatureFlags;
-    if (matchData == null || !mounted) return;
+    if (!mounted) return;
+    final features = results.last as FeatureFlags;
+    final matchData =
+        widget.batchSummary ??
+        (_matchId == null ? null : results.first as Map<String, dynamic>?);
+    setState(() {
+      _features = features;
+      _error = matchData == null ? 'Could not load the match summary.' : null;
+      if (matchData != null) _applySummary(matchData, features);
+    });
+  }
 
+  void _applySummary(Map<String, dynamic> matchData, FeatureFlags features) {
     final eventsRaw = (matchData['events'] as List<dynamic>?) ?? const [];
     final occurByRaw = (matchData['occurBy'] as List<dynamic>?) ?? const [];
     final teamsRaw = (matchData['teams'] as List<dynamic>?) ?? const [];
@@ -218,44 +265,36 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
       }
     }
 
-    final eventById = <dynamic, Map<String, dynamic>>{};
-    for (final item in eventsRaw) {
-      if (item is Map<String, dynamic>) {
-        eventById[item['eventId']] = item;
-      }
-    }
-
     // The other player of a two-player event: a pass's receiver, a foul's
     // fouled player (occurrence role "receiver" / "fouled").
     final receiverByEventId = <dynamic, Map<String, dynamic>>{};
-    for (final item in occurByRaw) {
-      if (item is Map<String, dynamic> &&
-          (item['role'] == 'receiver' || item['role'] == 'fouled')) {
+    final primaryByEventId = <dynamic, Map<String, dynamic>>{};
+    for (final item in occurByRaw.whereType<Map<String, dynamic>>()) {
+      primaryByEventId.putIfAbsent(item['eventId'], () => item);
+      if (item['role'] == 'receiver' || item['role'] == 'fouled') {
         receiverByEventId[item['eventId']] = item;
       }
     }
 
     final events = <MatchEvent>[];
-    // The backend stores one occurrence per participant (a pass has a passer
-    // and a receiver), so the first row of each event is its primary actor and
-    // the rest would render as duplicates.
-    final seenEventIds = <dynamic>{};
-    for (final item in occurByRaw) {
-      if (item is! Map<String, dynamic>) continue;
-      final eventObj = eventById[item['eventId']] ?? <String, dynamic>{};
+    for (final eventObj in eventsRaw.whereType<Map<String, dynamic>>()) {
       // Which event types are listed comes from the server's features.yaml
       // (FeatureService). Decided at display time, so it applies to matches
       // analysed before a switch changed too.
       final type = (eventObj['eventType'] ?? '').toString().toLowerCase();
       if (!features.shows(type)) continue;
-      if (!seenEventIds.add(item['eventId'])) continue;
-      final playId = (item['playId'] as num?)?.toInt();
-      final receiver = receiverByEventId[item['eventId']];
+      final primary = primaryByEventId[eventObj['eventId']];
+      final playId = (primary?['playId'] as num?)?.toInt();
+      final receiver = receiverByEventId[eventObj['eventId']];
       events.add(
         MatchEvent.fromJson({
           ...eventObj,
-          ...item,
-          'teamName': playTeamNameById[playId] ?? eventObj['teamName'] ?? '',
+          ...?primary,
+          'teamName':
+              playTeamNameById[playId] ??
+              primary?['teamName'] ??
+              eventObj['teamName'] ??
+              '',
           if (receiver != null) ...{
             'receiverJerseyNo': receiver['detectedJerseyNo'],
             'receiverName': receiver['detectedPlayerName'],
@@ -286,22 +325,20 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
       }
     }
 
-    setState(() {
-      _events = events;
-      _recapMatchId = features.isOn('written_summary')
-          ? matchId.toString()
-          : null;
-      _teamAName = teamA;
-      _teamBName = teamB;
-      _teamAScore = scoreA;
-      _teamBScore = scoreB;
-    });
+    _ready = true;
+    _reelUrl = matchData['reelUrl'] as String?;
+    _events = events;
+    _teamAName = teamA;
+    _teamBName = teamB;
+    _teamAScore = scoreA;
+    _teamBScore = scoreB;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
+      bottomNavigationBar: widget.bottomBar,
       body: SafeArea(
         child: Column(
           children: [
@@ -310,10 +347,25 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
               child: SingleChildScrollView(
                 child: Column(
                   children: [
-                    _buildScoreboard(),
-                    if (_recapMatchId case final id?)
-                      WrittenSummaryCard(key: ValueKey(id), matchId: id),
-                    _buildMatchTimeline(),
+                    if (_error case final error?)
+                      TextButton(
+                        onPressed: _loadMatchEvents,
+                        child: Text('$error Try again'),
+                      )
+                    else if (!_ready)
+                      const LinearProgressIndicator()
+                    else ...[
+                      _buildMasterReel(),
+                      _buildScoreboard(),
+                      ?widget.queueActions,
+                      if (_features?.isOn('written_summary') == true)
+                        if (_matchId case final id?)
+                          WrittenSummaryCard(key: ValueKey(id), matchId: id)
+                        else if (widget.batchStatus == 'completed' ||
+                            widget.batchStatus == 'assembly_failed')
+                          WrittenSummaryCard(batchId: widget.batchId),
+                      _buildMatchTimeline(),
+                    ],
                     const SizedBox(height: 20),
                   ],
                 ),
@@ -321,6 +373,35 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildMasterReel() {
+    final message = switch (widget.batchStatus) {
+      'processing' => 'Available after all videos are processed.',
+      'assembling' => 'Putting the master reel together…',
+      'assembly_failed' =>
+        widget.batchError ?? 'Could not build the master reel.',
+      _ => 'No highlight clips are available.',
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Master reel', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          if (_reelUrl case final url?)
+            ClipVideoPlayer(clipPath: url, placeholderHeight: 180)
+          else
+            Text(message),
+          if (widget.batchStatus == 'assembly_failed')
+            TextButton(
+              onPressed: widget.onRetryReel,
+              child: const Text('Retry master reel'),
+            ),
+        ],
       ),
     );
   }
@@ -339,13 +420,16 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
               size: 18,
             ),
           ),
-          const Text(
-            'AI Match Summary',
-            style: TextStyle(
-              fontFamily: 'Lexend',
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
+          const Expanded(
+            child: Text(
+              'AI Match Summary',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Lexend',
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+              ),
             ),
           ),
           _circleButton(
@@ -381,7 +465,9 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
         awayTeam: _teamBName,
         homeScore: _teamAScore,
         awayScore: _teamBScore,
-        caption: 'Final score',
+        caption: widget.batchStatus == 'processing'
+            ? 'Score so far'
+            : 'Final score',
       ),
     );
   }
@@ -405,22 +491,24 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
               ),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AppColors.white,
+          Material(
+            color: AppColors.white,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.grey.shade100),
+              side: BorderSide(color: Colors.grey.shade100),
             ),
-            child: Column(
-              children: _events.isEmpty
-                  ? const [
-                      Padding(
-                        padding: EdgeInsets.all(8),
-                        child: Text('No events available yet.'),
-                      ),
-                    ]
-                  : _events.map(_buildEventTile).toList(),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: _events.isEmpty
+                    ? const [
+                        Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Text('No events available yet.'),
+                        ),
+                      ]
+                    : _events.map(_buildEventTile).toList(),
+              ),
             ),
           ),
         ],
@@ -430,6 +518,7 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
 
   Widget _buildEventTile(MatchEvent event) {
     return Container(
+      key: event.id == null ? null : ValueKey(event.id),
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         border: Border.all(color: Colors.grey.shade200),
@@ -460,7 +549,11 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
           ),
         ),
         subtitle: Text(
-          '${event.timeRange} - ${event.type}',
+          [
+            if (event.videoIndex case final number?) 'Video $number',
+            if (event.timeRange.isNotEmpty) event.timeRange,
+            event.type,
+          ].join(' · '),
           style: TextStyle(
             fontFamily: 'Lexend',
             fontSize: 12,

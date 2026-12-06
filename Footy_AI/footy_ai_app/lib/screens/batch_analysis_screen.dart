@@ -6,10 +6,10 @@ import '../config/app_config.dart';
 import '../models/team_option.dart';
 import '../services/processing_service.dart';
 import '../theme.dart';
-import '../widgets/clip_video_player.dart';
 import '../widgets/kit_sample_viewer.dart';
 import '../widgets/team_picker_sheet.dart';
 import '../widgets/analysis_progress.dart';
+import 'ai_match_summary.dart';
 
 class BatchAnalysisScreen extends StatefulWidget {
   const BatchAnalysisScreen({super.key, required this.batchId});
@@ -24,6 +24,8 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
   Timer? _timer;
   Map<String, dynamic>? _batch;
   String? _error;
+  Map<String, dynamic>? _summary;
+  String? _summaryVersion;
   bool _loading = false;
   bool _acting = false;
 
@@ -47,9 +49,22 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     _loading = true;
     try {
       final batch = await ProcessingService.batchRequest(widget.batchId);
+      final completedIds = _chunks(batch)
+          .where(
+            (chunk) =>
+                chunk['status'] == 'completed' && chunk['excluded'] != true,
+          )
+          .map((chunk) => chunk['match_id'])
+          .toList();
+      final version = '$completedIds/${batch['reel_url']}';
+      final summary = completedIds.isNotEmpty && version != _summaryVersion
+          ? await ProcessingService.batchSummary(widget.batchId)
+          : _summary;
       if (!mounted) return;
       setState(() {
         _batch = batch;
+        _summary = summary;
+        _summaryVersion = version;
         _error = null;
       });
     } catch (error) {
@@ -81,14 +96,76 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     }
   }
 
+  List<Map<String, dynamic>> _chunks(Map<String, dynamic>? batch) =>
+      (batch?['chunks'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+
   @override
   Widget build(BuildContext context) {
     final batch = _batch;
-    final chunks = (batch?['chunks'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
+    final included = _chunks(
+      batch,
+    ).where((chunk) => chunk['excluded'] != true).toList();
+    final waiting = included
+        .where((chunk) => chunk['status'] != 'completed')
         .toList();
-    final included = chunks.where((chunk) => chunk['excluded'] != true);
-    final complete = included.where((chunk) => chunk['status'] == 'completed');
+    final pending = waiting
+        .where((chunk) => chunk['status'] == 'pending')
+        .length;
+    final active = waiting.firstOrNull;
+    final activeStatus = active?['status'];
+    final activeNumber = active == null ? null : included.indexOf(active) + 1;
+    final status = batch?['status'];
+    final knownTeams = (batch?['team_names'] as List? ?? const [])
+        .whereType<String>()
+        .map((name) => name.toLowerCase())
+        .toSet();
+    final actions = waiting.where(
+      (chunk) => switch (chunk['status']) {
+        'awaiting_team_confirmation' || 'failed' => true,
+        _ => false,
+      },
+    );
+    final queueActions = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_error case final error?)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextButton(
+              onPressed: _load,
+              child: Text('$error Try again'),
+            ),
+          ),
+        for (final chunk in actions)
+          _chunkActions(chunk, knownTeams, canExclude: included.length > 1),
+      ],
+    );
+    final progressLabel = switch (activeStatus) {
+      'failed' => 'Video $activeNumber of ${included.length} needs attention',
+      'awaiting_team_confirmation' =>
+        'Confirm kits for video $activeNumber of ${included.length}',
+      _ when active != null =>
+        'Processing video $activeNumber of ${included.length}',
+      _ when status == 'assembling' => 'Building the master reel…',
+      _ => null,
+    };
+
+    if (_summary case final summary?) {
+      return AIMatchSummary(
+        batchId: widget.batchId,
+        batchStatus: status as String?,
+        batchSummary: summary,
+        batchError: batch?['error'] as String?,
+        onRetryReel: _acting ? null : () => _act('retry-highlight'),
+        queueActions: queueActions,
+        bottomBar: progressLabel == null
+            ? null
+            : _progressBar(progressLabel, pending, active, status),
+      );
+    }
+
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(title: const Text('Match videos')),
@@ -99,21 +176,30 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                if (_error != null) ...[
-                  Text(_error!),
-                  TextButton(onPressed: _load, child: const Text('Try again')),
+                if (progressLabel != null) ...[
+                  Text(
+                    progressLabel,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  if (pending > 0) Text('$pending in queue'),
+                  if (active?['name'] case final String name) Text(name),
+                ],
+                if (activeStatus != null &&
+                    activeStatus != 'failed' &&
+                    activeStatus != 'awaiting_team_confirmation') ...[
+                  const SizedBox(height: 16),
+                  AnalysisProgress(
+                    status: activeStatus.toString(),
+                    progress: _percent(active),
+                    connected: _error == null,
+                    detections: (active?['detections'] as List? ?? const [])
+                        .whereType<Map<String, dynamic>>()
+                        .toList(),
+                  ),
                 ],
                 if (batch == null && _error == null)
-                  const Center(child: CircularProgressIndicator()),
-                if (batch != null) ...[
-                  Text(
-                    '${complete.length} of ${included.length} videos analyzed',
-                  ),
-                  const SizedBox(height: 12),
-                  _reelCard(batch, chunks),
-                  for (final chunk in chunks)
-                    _chunkCard(chunk, canExclude: included.length > 1),
-                ],
+                  const LinearProgressIndicator(),
+                queueActions,
               ],
             ),
           ),
@@ -122,142 +208,97 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     );
   }
 
-  Widget _reelCard(
-    Map<String, dynamic> batch,
-    List<Map<String, dynamic>> chunks,
+  double _percent(Map<String, dynamic>? chunk) =>
+      (chunk?['progress_percent'] as num?)?.toDouble() ?? 0;
+
+  Widget _progressBar(
+    String label,
+    int pending,
+    Map<String, dynamic>? active,
+    Object? status,
   ) {
-    final status = batch['status'];
-    final url = batch['reel_url'] as String?;
-    final names = {
-      for (final chunk in chunks) chunk['chunk_id']: chunk['name'],
-    };
-    final order = (batch['order'] as List? ?? const [])
-        .map((id) => names[id])
-        .whereType<String>();
-    final message = switch (status) {
-      'completed' => 'No highlight clips were produced.',
-      'assembling' => 'Building your combined highlight…',
-      'assembly_failed' =>
-        batch['error']?.toString() ?? 'Highlight assembly failed.',
-      _ => 'The reel appears after all included videos finish.',
-    };
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Combined highlight',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            if (url != null) ClipVideoPlayer(clipPath: url) else Text(message),
-            if (status == 'assembly_failed')
-              TextButton(
-                onPressed: _acting ? null : () => _act('retry-highlight'),
-                child: const Text('Retry combined highlight'),
+    final busy =
+        active?['status'] == 'queued' ||
+        active?['status'] == 'detecting_teams' ||
+        active?['status'] == 'processing';
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      elevation: 4,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  pending > 0 ? '$label · $pending in queue' : label,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
               ),
-            if (order.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const Text('Playback order'),
-              for (final (index, name) in order.indexed)
-                Text('${index + 1}. $name'),
-            ] else if (status == 'processing')
-              const Text(
-                'Readable match clocks come first. Other videos keep their upload order.',
-              ),
-          ],
+              if (busy || status == 'assembling') ...[
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: busy ? (_percent(active) / 100).clamp(0.0, 1.0) : null,
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _chunkCard(Map<String, dynamic> chunk, {required bool canExclude}) {
+  Widget _chunkActions(
+    Map<String, dynamic> chunk,
+    Set<String> knownTeams, {
+    required bool canExclude,
+  }) {
     final id = chunk['chunk_id'] as String;
-    final status = chunk['status'];
-    final excluded = chunk['excluded'] == true;
-    final clock = (chunk['clock'] as Map?)?['label'];
-    final progress =
-        num.tryParse('${chunk['progress_percent']}')?.toDouble() ?? 0;
-    final scores = (chunk['score_sheet'] as List? ?? const [])
-        .whereType<Map>()
-        .map((team) => '${team['team_name']} ${team['score']}')
-        .join(' · ');
     return Padding(
       key: ValueKey(id),
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              chunk['name'] as String,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (excluded) const Text('Excluded'),
-            if (!excluded && status == 'awaiting_team_confirmation')
-              const Text('Choose the teams to continue'),
-            if (!excluded && (clock != null || status == 'completed'))
-              Text(clock != null ? 'Match clock $clock' : 'Using upload order'),
-            if (!excluded &&
-                status != 'failed' &&
-                status != 'completed' &&
-                status != 'awaiting_team_confirmation') ...[
-              const SizedBox(height: 16),
-              AnalysisProgress(
-                status: status.toString(),
-                progress: progress,
-                compact: true,
-                connected: _error == null,
-                detections: (chunk['detections'] as List? ?? const [])
-                    .whereType<Map<String, dynamic>>()
-                    .toList(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            chunk['name'] as String,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (chunk['status'] == 'awaiting_team_confirmation')
+            _BatchTeamConfirmation(
+              busy: _acting,
+              knownTeams: knownTeams,
+              candidates: (chunk['team_candidates'] as List? ?? const [])
+                  .whereType<Map<String, dynamic>>()
+                  .toList(),
+              onConfirm: (first, second) => _act(
+                'chunks/$id/teams',
+                body: {'team_1_id': first.id, 'team_2_id': second.id},
               ),
-            ],
-            if (!excluded && status == 'awaiting_team_confirmation')
-              _BatchTeamConfirmation(
-                busy: _acting,
-                candidates: (chunk['team_candidates'] as List? ?? const [])
-                    .whereType<Map<String, dynamic>>()
-                    .toList(),
-                onConfirm: (first, second) => _act(
-                  'chunks/$id/teams',
-                  body: {'team_1_id': first.id, 'team_2_id': second.id},
+            )
+          else ...[
+            Text(chunk['error']?.toString() ?? 'Analysis failed.'),
+            Wrap(
+              children: [
+                TextButton(
+                  onPressed: _acting ? null : () => _act('chunks/$id/retry'),
+                  child: const Text('Retry video'),
                 ),
-              ),
-            if (!excluded && status == 'failed') ...[
-              Text(chunk['error']?.toString() ?? 'Analysis failed.'),
-              Wrap(
-                children: [
+                if (canExclude)
                   TextButton(
-                    onPressed: _acting ? null : () => _act('chunks/$id/retry'),
-                    child: const Text('Retry video'),
+                    onPressed: _acting
+                        ? null
+                        : () => _act('chunks/$id/exclude'),
+                    child: const Text('Exclude video'),
                   ),
-                  if (canExclude)
-                    TextButton(
-                      onPressed: _acting
-                          ? null
-                          : () => _act('chunks/$id/exclude'),
-                      child: const Text('Exclude video'),
-                    ),
-                ],
-              ),
-            ],
-            if (status == 'completed') ...[
-              if (scores.isNotEmpty) Text(scores),
-              TextButton(
-                onPressed: () => Navigator.pushNamed(
-                  context,
-                  '/summary',
-                  arguments: {'matchId': chunk['match_id']},
-                ),
-                child: const Text('Open video results'),
-              ),
-            ],
+              ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -268,11 +309,13 @@ class _BatchTeamConfirmation extends StatefulWidget {
     required this.candidates,
     required this.onConfirm,
     required this.busy,
+    required this.knownTeams,
   });
 
   final List<Map<String, dynamic>> candidates;
   final Future<void> Function(TeamOption, TeamOption) onConfirm;
   final bool busy;
+  final Set<String> knownTeams;
 
   @override
   State<_BatchTeamConfirmation> createState() => _BatchTeamConfirmationState();
@@ -289,7 +332,14 @@ class _BatchTeamConfirmationState extends State<_BatchTeamConfirmation> {
       if (!mounted) return;
       final selected = await showTeamPicker(
         context,
-        teams: teams,
+        teams: widget.knownTeams.isEmpty
+            ? teams
+            : teams
+                  .where(
+                    (team) =>
+                        widget.knownTeams.contains(team.name.toLowerCase()),
+                  )
+                  .toList(),
         title: 'Team wearing kit ${index + 1}',
         excludeId: _teams[1 - index]?.id,
       );
@@ -355,7 +405,11 @@ class _BatchTeamConfirmationState extends State<_BatchTeamConfirmation> {
           onPressed: widget.busy || _picking || first == null || second == null
               ? null
               : () => widget.onConfirm(first, second),
-          child: const Text('Confirm teams for this video'),
+          child: Text(
+            widget.knownTeams.isEmpty
+                ? 'Confirm match teams'
+                : 'Confirm kit assignments',
+          ),
         ),
       ],
     );
