@@ -7,6 +7,7 @@ import 'screens/main_navigation_screen.dart';
 import 'screens/ai_processing_screen.dart';
 import 'screens/ai_match_summary.dart';
 import 'screens/ai_video_upload.dart';
+import 'screens/batch_analysis_screen.dart';
 import 'screens/match_highlights_list.dart';
 import 'screens/ai_predictions_screen.dart';
 import 'screens/expanded_highlight_view.dart';
@@ -31,6 +32,12 @@ class FootyAIApp extends StatelessWidget {
       theme: ThemeData(primarySwatch: Colors.green, fontFamily: 'Lexend'),
       initialRoute: '/',
       onGenerateRoute: (settings) {
+        if (settings.name == '/batch') {
+          final batchId = settings.arguments as String;
+          return MaterialPageRoute(
+            builder: (context) => BatchAnalysisScreen(batchId: batchId),
+          );
+        }
         if (settings.name == '/expanded') {
           final highlight = settings.arguments as MatchHighlight;
           return MaterialPageRoute(

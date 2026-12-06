@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -108,6 +109,43 @@ class ApiService {
       return null;
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<String> generateWrittenSummary(String matchId) async {
+    final id = Uri.encodeComponent(matchId);
+    final uri = Uri.parse(
+      '$_baseUrl${ApiConstants.matches}/$id/written-summary',
+    );
+    try {
+      final response = await http
+          .post(uri)
+          .timeout(const Duration(seconds: 130));
+      Map<String, dynamic>? data;
+      try {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is Map<String, dynamic>) data = decoded;
+      } on FormatException {
+        // A proxy may return an HTML error page.
+      }
+      final summary = data?['summary'];
+      if (response.statusCode == 200 &&
+          summary is String &&
+          summary.trim().isNotEmpty) {
+        return summary;
+      }
+      final detail = data?['detail'];
+      throw Exception(
+        detail is String
+            ? detail
+            : 'Could not generate a recap. Check the server and try again.',
+      );
+    } on TimeoutException {
+      throw Exception('The recap took too long. Try again.');
+    } on http.ClientException {
+      throw Exception(
+        'Could not reach the backend. Check Server Settings and try again.',
+      );
     }
   }
 

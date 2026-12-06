@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import '../config/app_config.dart';
 import '../models/team_option.dart';
 
@@ -68,6 +69,66 @@ class ProcessingService {
       lastError = e.toString();
       return null;
     }
+  }
+
+  static Future<String> submitVideoBatch({
+    required List<XFile> videos,
+    int? userId,
+    void Function(double progress)? onProgress,
+  }) async {
+    final request = _ProgressMultipartRequest(
+      'POST',
+      Uri.parse('$_processingBaseUrl/api/batches'),
+      onProgress: onProgress,
+    );
+    if (userId != null) request.fields['user_id'] = userId.toString();
+    for (final video in videos) {
+      request.files.add(
+        http.MultipartFile(
+          'videos',
+          video.openRead(),
+          await video.length(),
+          filename: video.name,
+        ),
+      );
+    }
+    final response = await http.Response.fromStream(await request.send());
+    final data = _batchResponse(response);
+    return data['batch_id'] as String;
+  }
+
+  static Future<Map<String, dynamic>> batchRequest(
+    String batchId, {
+    String? action,
+    Map<String, dynamic>? body,
+  }) async {
+    final base = '$_processingBaseUrl/api/batches/$batchId';
+    final response =
+        await (action == null
+                ? http.get(Uri.parse(base))
+                : http.post(
+                    Uri.parse('$base/$action'),
+                    headers: const {'Content-Type': 'application/json'},
+                    body: body == null ? null : jsonEncode(body),
+                  ))
+            .timeout(const Duration(seconds: 30));
+    return _batchResponse(response);
+  }
+
+  static Map<String, dynamic> _batchResponse(http.Response response) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    String? detail;
+    try {
+      final data = jsonDecode(response.body);
+      if (data is Map && data['detail'] is String) {
+        detail = data['detail'] as String;
+      }
+    } on FormatException {
+      // A proxy may return a plain-text error instead of FastAPI JSON.
+    }
+    throw Exception(detail ?? 'Server returned HTTP ${response.statusCode}.');
   }
 
   static Future<Map<String, dynamic>?> getStatus(String jobId) async {
