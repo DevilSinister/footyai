@@ -4,6 +4,53 @@ import '../services/api_service.dart';
 import '../services/session_service.dart';
 import '../theme.dart';
 
+List<Map<String, dynamic>> sortMatchHistoryNewestFirst(
+  Iterable<Map<String, dynamic>> matches,
+) {
+  final sorted = List<Map<String, dynamic>>.from(matches);
+  sorted.sort((left, right) {
+    final leftDate = DateTime.tryParse((left['matchDate'] ?? '').toString());
+    final rightDate = DateTime.tryParse((right['matchDate'] ?? '').toString());
+    final dateOrder = (rightDate ?? DateTime.fromMillisecondsSinceEpoch(0))
+        .compareTo(leftDate ?? DateTime.fromMillisecondsSinceEpoch(0));
+    if (dateOrder != 0) return dateOrder;
+
+    final leftId = int.tryParse((left['matchId'] ?? '').toString()) ?? -1;
+    final rightId = int.tryParse((right['matchId'] ?? '').toString()) ?? -1;
+    return rightId.compareTo(leftId);
+  });
+  return sorted;
+}
+
+String matchScoreline(Map<String, dynamic> match) {
+  final teams = (match['teams'] as List<dynamic>?) ?? const [];
+  final first = teams.isNotEmpty && teams.first is Map<String, dynamic>
+      ? teams.first as Map<String, dynamic>
+      : const <String, dynamic>{};
+  final second = teams.length > 1 && teams[1] is Map<String, dynamic>
+      ? teams[1] as Map<String, dynamic>
+      : const <String, dynamic>{};
+
+  final homeTeam = (match['homeTeam'] ?? first['teamName'])?.toString().trim();
+  final awayTeam = (match['awayTeam'] ?? second['teamName'])?.toString().trim();
+  final homeScore = int.tryParse(
+    (match['homeScore'] ?? first['score'] ?? '').toString(),
+  );
+  final awayScore = int.tryParse(
+    (match['awayScore'] ?? second['score'] ?? '').toString(),
+  );
+
+  if (homeTeam != null &&
+      homeTeam.isNotEmpty &&
+      awayTeam != null &&
+      awayTeam.isNotEmpty &&
+      homeScore != null &&
+      awayScore != null) {
+    return '$homeTeam $homeScore - $awayScore $awayTeam';
+  }
+  return 'Match #${match['matchId'] ?? '—'}';
+}
+
 class AIPredictionsScreen extends StatefulWidget {
   const AIPredictionsScreen({super.key});
 
@@ -40,7 +87,8 @@ class _AIPredictionsScreenState extends State<AIPredictionsScreen> {
 
   Future<List<Map<String, dynamic>>> _loadMatches() async {
     final userId = await SessionService.getUserId();
-    return ApiService.fetchRecentMatches(userId: userId);
+    final matches = await ApiService.fetchRecentMatches(userId: userId);
+    return sortMatchHistoryNewestFirst(matches);
   }
 
   @override
@@ -72,20 +120,17 @@ class _AIPredictionsScreenState extends State<AIPredictionsScreen> {
             return _buildRetry('No uploaded matches found');
           }
 
-          final grouped = _groupByDate(matches);
-          final dateKeys = grouped.keys.toList()
-            ..sort((a, b) => b.compareTo(a));
+          final sections = _groupByDate(matches).entries.toList();
 
           return RefreshIndicator(
             color: AppColors.primary,
             onRefresh: () async => _refresh(),
             child: ListView.builder(
               padding: const EdgeInsets.all(16),
-              itemCount: dateKeys.length,
+              itemCount: sections.length,
               itemBuilder: (context, i) {
-                final dateKey = dateKeys[i];
-                final items = grouped[dateKey]!;
-                return _buildDateSection(dateKey, items);
+                final section = sections[i];
+                return _buildDateSection(section.key, section.value);
               },
             ),
           );
@@ -100,7 +145,7 @@ class _AIPredictionsScreenState extends State<AIPredictionsScreen> {
     final grouped = <String, List<Map<String, dynamic>>>{};
     for (final m in matches) {
       final raw = (m['matchDate'] ?? '').toString();
-      final dt = DateTime.tryParse(raw);
+      final dt = DateTime.tryParse(raw)?.toLocal();
       final key = dt == null ? 'Unknown Date' : _formatDateHeader(dt);
       grouped.putIfAbsent(key, () => []).add(m);
     }
@@ -135,72 +180,84 @@ class _AIPredictionsScreenState extends State<AIPredictionsScreen> {
     final matchId = match['matchId'];
     final location = (match['location'] ?? 'Unknown').toString();
     final matchDateRaw = (match['matchDate'] ?? '').toString();
-    final date = DateTime.tryParse(matchDateRaw);
+    final date = DateTime.tryParse(matchDateRaw)?.toLocal();
     final dateText = date == null ? matchDateRaw : _formatShortDate(date);
+    final scoreline = matchScoreline(match);
 
-    return GestureDetector(
-      onTap: () {
-        Navigator.pushNamed(
-          context,
-          '/summary',
-          arguments: {'matchId': matchId},
-        );
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.white,
+    return Container(
+      margin: const EdgeInsetsDirectional.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.shade200),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.sports_soccer, color: AppColors.primary),
+          onTap: () {
+            Navigator.pushNamed(
+              context,
+              '/summary',
+              arguments: {'matchId': matchId},
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.sports_soccer,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        scoreline,
+                        style: const TextStyle(
+                          fontFamily: 'Lexend',
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        location,
+                        style: TextStyle(
+                          fontFamily: 'Lexend',
+                          fontSize: 12,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        dateText,
+                        style: TextStyle(
+                          fontFamily: 'Lexend',
+                          fontSize: 11,
+                          color: Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: AppColors.primary),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Match #$matchId',
-                    style: const TextStyle(
-                      fontFamily: 'Lexend',
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    location,
-                    style: TextStyle(
-                      fontFamily: 'Lexend',
-                      fontSize: 12,
-                      color: Colors.grey.shade700,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    dateText,
-                    style: TextStyle(
-                      fontFamily: 'Lexend',
-                      fontSize: 11,
-                      color: Colors.grey.shade500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppColors.primary),
-          ],
+          ),
         ),
       ),
     );
