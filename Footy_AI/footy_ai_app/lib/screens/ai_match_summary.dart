@@ -3,6 +3,7 @@ import '../services/api_service.dart';
 import '../services/feature_service.dart';
 import '../theme.dart';
 import '../widgets/clip_video_player.dart';
+import '../widgets/written_summary_card.dart';
 
 class MatchEvent {
   final String type;
@@ -167,6 +168,7 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
   int _teamAScore = 0;
   int _teamBScore = 0;
   bool _loaded = false;
+  String? _recapMatchId;
 
   @override
   void didChangeDependencies() {
@@ -285,6 +287,9 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
 
     setState(() {
       _events = events;
+      _recapMatchId = features.isOn('written_summary')
+          ? matchId.toString()
+          : null;
       _teamAName = teamA;
       _teamBName = teamB;
       _teamAScore = scoreA;
@@ -305,6 +310,8 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
                 child: Column(
                   children: [
                     _buildScoreboard(),
+                    if (_recapMatchId case final id?)
+                      WrittenSummaryCard(key: ValueKey(id), matchId: id),
                     _buildMatchTimeline(),
                     const SizedBox(height: 20),
                   ],
