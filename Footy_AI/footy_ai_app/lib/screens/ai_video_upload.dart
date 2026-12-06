@@ -1,4 +1,5 @@
 import 'package:file_selector/file_selector.dart' show openFiles, XTypeGroup;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,15 +12,19 @@ import '../services/session_service.dart';
 import '../theme.dart';
 
 class AIVideoUpload extends StatefulWidget {
-  const AIVideoUpload({super.key});
+  const AIVideoUpload({super.key, this.picker});
+
+  final ImagePicker? picker;
 
   @override
   State<AIVideoUpload> createState() => _AIVideoUploadState();
 }
 
 class _AIVideoUploadState extends State<AIVideoUpload> {
-  final ImagePicker _picker = ImagePicker();
+  static const _maxVideos = 20;
+  late final ImagePicker _picker = widget.picker ?? ImagePicker();
   XFile? _selectedVideo;
+  bool _isPicking = false;
   bool _isSubmitting = false;
   bool _batchEnabled = false;
   List<XFile> _batch = [];
@@ -27,10 +32,15 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
   String? _batchPreferenceKey;
   double _uploadProgress = 0;
 
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _selectionDisabled => _isPicking || _isSubmitting;
+
   @override
   void initState() {
     super.initState();
     _loadBatchOptions();
+    if (_isAndroid) _recoverVideoSelection();
   }
 
   Future<void> _loadBatchOptions() async {
@@ -47,42 +57,80 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
   }
 
   Future<void> _pickBatch() async {
+    if (_selectionDisabled) return;
+    setState(() => _isPicking = true);
     try {
-      final videos = await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'Match videos',
-            extensions: ['mp4', 'mov', 'avi', 'mkv'],
-            mimeTypes: ['video/*'],
-            uniformTypeIdentifiers: ['public.movie'],
-          ),
-        ],
-      );
-      if (!mounted || videos.isEmpty) return;
-      if (videos.length > 20 ||
-          videos.any(
-            (video) => !RegExp(
-              r'\.(mp4|mov|avi|mkv)$',
-              caseSensitive: false,
-            ).hasMatch(video.name),
-          )) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Choose up to 20 MP4, MOV, AVI, or MKV videos.'),
-          ),
-        );
-        return;
-      }
-      setState(() {
-        _selectedVideo = videos.length == 1 ? videos.single : null;
-        _batch = videos.length == 1 ? [] : List.of(videos);
-      });
+      // Android file_selector puts all selected file bytes into one platform
+      // message. image_picker copies videos in chunks and returns file paths.
+      final videos = _isAndroid
+          ? await _picker.pickMultiVideo(limit: _maxVideos)
+          : await openFiles(
+              acceptedTypeGroups: const [
+                XTypeGroup(
+                  label: 'Match videos',
+                  extensions: ['mp4', 'mov', 'avi', 'mkv'],
+                  mimeTypes: ['video/*'],
+                  uniformTypeIdentifiers: ['public.movie'],
+                ),
+              ],
+            );
+      if (!mounted) return;
+      _setPickedVideos(videos, validateBatch: true);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open the video picker. $error')),
+        SnackBar(content: Text('Could not select videos. $error')),
       );
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
+  }
+
+  Future<void> _recoverVideoSelection() async {
+    setState(() => _isPicking = true);
+    try {
+      final lost = await _picker.retrieveLostData();
+      if (!mounted || lost.isEmpty) return;
+      if (lost.exception case final error?) throw error;
+      if (lost.type != RetrieveType.video) return;
+      final videos = lost.files ?? [?lost.file];
+      _setPickedVideos(videos, validateBatch: videos.length > 1);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not restore the selection. Select the videos again.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
+    }
+  }
+
+  void _setPickedVideos(List<XFile> videos, {bool validateBatch = false}) {
+    if (videos.isEmpty) return;
+    final supportedFormat = RegExp(
+      r'\.(mp4|mov|avi|mkv)$',
+      caseSensitive: false,
+    );
+    if (validateBatch &&
+        (videos.length > _maxVideos ||
+            videos.any((video) => !supportedFormat.hasMatch(video.name)))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Choose up to $_maxVideos MP4, MOV, AVI, or MKV videos.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _selectedVideo = videos.length == 1 ? videos.single : null;
+      _batch = videos.length == 1 ? [] : List.of(videos);
+    });
   }
 
   void _moveVideo(int from, int to) {
@@ -130,18 +178,19 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
   }
 
   Future<void> _pickVideo() async {
+    if (_selectionDisabled) return;
+    setState(() => _isPicking = true);
     try {
       final video = await _picker.pickVideo(source: ImageSource.gallery);
       if (!mounted || video == null) return;
-      setState(() {
-        _selectedVideo = video;
-        _batch = [];
-      });
+      _setPickedVideos([video]);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Unable to open the video library: $error')),
       );
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
     }
   }
 
@@ -230,7 +279,7 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
                   button: true,
                   label: 'Select a match video',
                   child: InkWell(
-                    onTap: _isSubmitting ? null : _pickVideo,
+                    onTap: _selectionDisabled ? null : _pickVideo,
                     borderRadius: BorderRadius.circular(16),
                     child: Ink(
                       padding: const EdgeInsets.all(28),
@@ -310,7 +359,7 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
                 ],
                 const SizedBox(height: 24),
                 FilledButton.icon(
-                  onPressed: _isSubmitting ? null : _pickVideo,
+                  onPressed: _selectionDisabled ? null : _pickVideo,
                   icon: const Icon(Icons.folder_open_outlined),
                   label: const Text('Select video'),
                   style: FilledButton.styleFrom(
@@ -322,7 +371,7 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
                 if (_batchEnabled) ...[
                   const SizedBox(height: 12),
                   FilledButton.icon(
-                    onPressed: _isSubmitting ? null : _pickBatch,
+                    onPressed: _selectionDisabled ? null : _pickBatch,
                     icon: const Icon(Icons.video_library_outlined),
                     label: const Text('Select multiple videos'),
                     style: FilledButton.styleFrom(
@@ -345,7 +394,7 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
                   ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: _isSubmitting ? null : _submitFile,
+                  onPressed: _selectionDisabled ? null : _submitFile,
                   icon: _isSubmitting
                       ? const SizedBox(
                           width: 18,
