@@ -25,8 +25,9 @@ class MatchScoreHeader extends StatelessWidget {
     final first = teams.isNotEmpty ? teams[0] : const {};
     final second = teams.length > 1 ? teams[1] : const {};
     return MatchScoreHeader(
-      homeTeam: (match['homeTeam'] ?? first['teamName'] ?? 'Team A').toString(),
-      awayTeam: (match['awayTeam'] ?? second['teamName'] ?? 'Team B')
+      homeTeam: (match['homeTeam'] ?? first['teamName'] ?? 'Team unavailable')
+          .toString(),
+      awayTeam: (match['awayTeam'] ?? second['teamName'] ?? 'Team unavailable')
           .toString(),
       homeScore: int.tryParse('${match['homeScore'] ?? first['score']}'),
       awayScore: int.tryParse('${match['awayScore'] ?? second['score']}'),

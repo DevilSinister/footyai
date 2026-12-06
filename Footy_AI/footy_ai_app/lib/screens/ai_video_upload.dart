@@ -319,12 +319,19 @@ class _AIVideoUploadState extends State<AIVideoUpload> {
                     foregroundColor: Colors.black,
                   ),
                 ),
-                if (_batchEnabled)
-                  OutlinedButton.icon(
+                if (_batchEnabled) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
                     onPressed: _isSubmitting ? null : _pickBatch,
                     icon: const Icon(Icons.video_library_outlined),
                     label: const Text('Select multiple videos'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.black,
+                    ),
                   ),
+                ],
                 if (_recentBatch != null)
                   TextButton(
                     onPressed: _isSubmitting

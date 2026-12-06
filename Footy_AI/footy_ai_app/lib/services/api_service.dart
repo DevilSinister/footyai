@@ -161,7 +161,36 @@ class ApiService {
 
       if (response.statusCode == 200) {
         final List<dynamic> data = json.decode(response.body);
-        return data.cast<Map<String, dynamic>>();
+        final matches = data.cast<Map<String, dynamic>>();
+        return Future.wait(
+          matches.map((match) async {
+            final teams = match['teams'];
+            if (teams is List && teams.length >= 2) return match;
+            final id = match['matchId']?.toString();
+            if (id == null || id.isEmpty) return match;
+            final summary = await fetchMatchSummary(id);
+            final savedTeams = (summary?['teams'] as List? ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .toList();
+            final plays = (summary?['play'] as List? ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .toList();
+            if (savedTeams.isEmpty) return match;
+            return {
+              ...match,
+              'teams': [
+                for (final team in savedTeams)
+                  {
+                    ...team,
+                    for (final play in plays)
+                      if (play['teamId'] == team['teamId'] &&
+                          play['score'] != null)
+                        'score': play['score'],
+                  },
+              ],
+            };
+          }),
+        );
       }
       return [];
     } catch (_) {
