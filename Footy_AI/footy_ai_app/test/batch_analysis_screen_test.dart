@@ -18,6 +18,9 @@ void main() {
         retried = true;
         return http.Response('{"status":"queued"}', 202);
       }
+      if (request.url.path == '/api/features') {
+        return http.Response('{"flags":{"batch_queue_modal":false}}', 200);
+      }
       if (request.url.path == '/api/batches/batch/summary') {
         return http.Response(
           jsonEncode({
@@ -71,6 +74,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Video 2 of 2 needs attention'), findsOneWidget);
+      await tester.tap(find.text('Video 2 of 2 needs attention'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
       expect(find.text('Chelsea vs Everton'), findsOneWidget);
       expect(find.text('Video needs a retry.'), findsOneWidget);
       expect(find.byType(ClipVideoPlayer), findsNothing);

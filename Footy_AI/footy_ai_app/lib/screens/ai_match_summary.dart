@@ -355,7 +355,7 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
                     else if (!_ready)
                       const LinearProgressIndicator()
                     else ...[
-                      _buildMasterReel(),
+                      _buildCompleteHighlights(),
                       _buildScoreboard(),
                       ?widget.queueActions,
                       if (_features?.isOn('written_summary') == true)
@@ -377,12 +377,12 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
     );
   }
 
-  Widget _buildMasterReel() {
+  Widget _buildCompleteHighlights() {
     final message = switch (widget.batchStatus) {
       'processing' => 'Available after all videos are processed.',
-      'assembling' => 'Putting the master reel together…',
+      'assembling' => 'Building Complete Highlights…',
       'assembly_failed' =>
-        widget.batchError ?? 'Could not build the master reel.',
+        widget.batchError ?? 'Could not build Complete Highlights.',
       _ => 'No highlight clips are available.',
     };
     return Padding(
@@ -390,7 +390,10 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Master reel', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Complete Highlights',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 8),
           if (_reelUrl case final url?)
             ClipVideoPlayer(clipPath: url, placeholderHeight: 180)
@@ -399,7 +402,7 @@ class _AIMatchSummaryState extends State<AIMatchSummary> {
           if (widget.batchStatus == 'assembly_failed')
             TextButton(
               onPressed: widget.onRetryReel,
-              child: const Text('Retry master reel'),
+              child: const Text('Retry Complete Highlights'),
             ),
         ],
       ),

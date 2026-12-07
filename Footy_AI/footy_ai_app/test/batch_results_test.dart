@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  testWidgets('single video shows its master reel above the score', (
+  testWidgets('single video shows Complete Highlights above the score', (
     tester,
   ) async {
     final client = MockClient((request) async {
@@ -30,6 +30,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Complete Highlights'), findsOneWidget);
       final reel = find.byType(ClipVideoPlayer);
       expect(
         tester.widget<ClipVideoPlayer>(reel).clipPath,
@@ -73,6 +74,7 @@ void main() {
       final body = switch (request.url.path) {
         '/api/features' => {
           'visible_event_types': ['goal'],
+          'flags': {'batch_queue_modal': true},
         },
         '/api/batches/batch/summary' => summary(),
         '/api/batches/batch' => {
@@ -82,6 +84,11 @@ void main() {
             for (var i = 1; i <= 3; i++)
               {
                 'name': 'Video $i',
+                'chunk_id': '$i',
+                'stage': i == 1
+                    ? 'Reading match clock'
+                    : 'Detecting match events',
+                'progress_percent': i == 1 ? 10 : 36,
                 'status': i <= finished
                     ? 'completed'
                     : i == finished + 1
@@ -102,12 +109,30 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Processing video 1 of 3'), findsOneWidget);
+      await tester.tap(find.text('Processing video 1 of 3 · 2 in queue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Processing queue'), findsOneWidget);
       expect(find.text('2 in queue'), findsOneWidget);
+      expect(find.text('Up next: Video 2'), findsOneWidget);
+      final queue = find.byType(BottomSheet);
+      expect(
+        find.descendant(of: queue, matching: find.text('10%')),
+        findsOneWidget,
+      );
 
       finished = 1;
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       await tester.pump();
+      expect(find.text('1 in queue'), findsOneWidget);
+      expect(find.text('Up next: Video 3'), findsOneWidget);
+      expect(find.text('Detecting match events'), findsOneWidget);
+      expect(find.text('36%'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Processing queue'))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
       final state = tester.state(find.byType(AIMatchSummary));
       expect(find.text('Processing video 2 of 3 · 1 in queue'), findsOneWidget);
       expect(
@@ -129,6 +154,7 @@ void main() {
       await tester.pump();
       final reel = tester.widget<ClipVideoPlayer>(find.byType(ClipVideoPlayer));
       expect(reel.clipPath, '/api/batches/batch/highlight');
+      expect(find.text('Complete Highlights'), findsOneWidget);
       expect(find.text('Processing video 3 of 3'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

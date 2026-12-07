@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../config/app_config.dart';
 import '../models/team_option.dart';
+import '../services/feature_service.dart';
 import '../services/processing_service.dart';
 import '../theme.dart';
 import '../widgets/kit_sample_viewer.dart';
@@ -22,26 +23,38 @@ class BatchAnalysisScreen extends StatefulWidget {
 
 class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
   Timer? _timer;
-  Map<String, dynamic>? _batch;
+  final _batchStatus = ValueNotifier<Map<String, dynamic>?>(null);
+  Map<String, dynamic>? get _batch => _batchStatus.value;
   String? _error;
   Map<String, dynamic>? _summary;
   String? _summaryVersion;
   bool _loading = false;
   bool _acting = false;
+  bool _queueModalEnabled = false;
 
   @override
   void initState() {
     super.initState();
+    _loadQueueOption();
     _load();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (!_acting && _batch?['status'] != 'completed') _load();
+      if (!_acting && (_batch?['status'] != 'completed' || _error != null)) {
+        _load();
+      }
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _batchStatus.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadQueueOption() async {
+    final features = await FeatureService.load();
+    if (!mounted) return;
+    setState(() => _queueModalEnabled = features.isOn('batch_queue_modal'));
   }
 
   Future<void> _load() async {
@@ -49,6 +62,8 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     _loading = true;
     try {
       final batch = await ProcessingService.batchRequest(widget.batchId);
+      if (!mounted) return;
+      setState(() => _batchStatus.value = batch);
       final completedIds = _chunks(batch)
           .where(
             (chunk) =>
@@ -62,7 +77,6 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
           : _summary;
       if (!mounted) return;
       setState(() {
-        _batch = batch;
         _summary = summary;
         _summaryVersion = version;
         _error = null;
@@ -104,16 +118,10 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
   @override
   Widget build(BuildContext context) {
     final batch = _batch;
-    final included = _chunks(
-      batch,
-    ).where((chunk) => chunk['excluded'] != true).toList();
-    final waiting = included
-        .where((chunk) => chunk['status'] != 'completed')
-        .toList();
-    final pending = waiting
-        .where((chunk) => chunk['status'] == 'pending')
-        .length;
-    final active = waiting.firstOrNull;
+    final included = _includedClips(batch);
+    final waiting = included.where((chunk) => chunk['status'] != 'completed');
+    final active = _activeClip(batch, waiting);
+    final pending = _queuedClips(waiting, active).length;
     final activeStatus = active?['status'];
     final activeNumber = active == null ? null : included.indexOf(active) + 1;
     final status = batch?['status'];
@@ -145,10 +153,12 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     final progressLabel = switch (activeStatus) {
       'failed' => 'Video $activeNumber of ${included.length} needs attention',
       'awaiting_team_confirmation' =>
-        'Confirm kits for video $activeNumber of ${included.length}',
+        batch?['confirm_teams_once'] == true
+            ? 'Confirm match teams'
+            : 'Confirm kits for video $activeNumber of ${included.length}',
       _ when active != null =>
         'Processing video $activeNumber of ${included.length}',
-      _ when status == 'assembling' => 'Building the master reel…',
+      _ when status == 'assembling' => 'Building Complete Highlights…',
       _ => null,
     };
 
@@ -169,6 +179,9 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
     return Scaffold(
       backgroundColor: AppColors.backgroundLight,
       appBar: AppBar(title: const Text('Match videos')),
+      bottomNavigationBar: !_queueModalEnabled || progressLabel == null
+          ? null
+          : _progressBar(progressLabel, pending, active, status),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -181,7 +194,8 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
                     progressLabel,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
-                  if (pending > 0) Text('$pending in queue'),
+                  if (!_queueModalEnabled && pending > 0)
+                    Text('$pending in queue'),
                   if (active?['name'] case final String name) Text(name),
                 ],
                 if (activeStatus != null &&
@@ -211,43 +225,161 @@ class _BatchAnalysisScreenState extends State<BatchAnalysisScreen> {
   double _percent(Map<String, dynamic>? chunk) =>
       (chunk?['progress_percent'] as num?)?.toDouble() ?? 0;
 
+  List<Map<String, dynamic>> _includedClips(Map<String, dynamic>? batch) =>
+      _chunks(batch).where((chunk) => chunk['excluded'] != true).toList();
+
+  Map<String, dynamic>? _activeClip(
+    Map<String, dynamic>? batch,
+    Iterable<Map<String, dynamic>> unfinished,
+  ) =>
+      unfinished
+          .where((clip) => clip['chunk_id'] == batch?['active_chunk_id'])
+          .firstOrNull ??
+      unfinished.firstOrNull;
+
+  Iterable<Map<String, dynamic>> _queuedClips(
+    Iterable<Map<String, dynamic>> clips,
+    Map<String, dynamic>? active,
+  ) => clips.where(
+    (clip) =>
+        clip != active &&
+        (clip['status'] == 'pending' || clip['status'] == 'queued'),
+  );
+
+  bool _isWorking(Map<String, dynamic>? clip) => switch (clip?['status']) {
+    'queued' || 'preparing' || 'detecting_teams' || 'processing' => true,
+    _ => false,
+  };
+
+  double _fraction(Map<String, dynamic>? clip) =>
+      (_percent(clip) / 100).clamp(0.0, 1.0);
+
+  void _showQueue() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => ValueListenableBuilder(
+        valueListenable: _batchStatus,
+        builder: (context, batch, _) {
+          final clips = _includedClips(batch);
+          final active = _activeClip(
+            batch,
+            clips.where((clip) => clip['status'] != 'completed'),
+          );
+          final queued = _queuedClips(clips, active);
+          final next = queued.firstOrNull;
+          final theme = Theme.of(context);
+          final stage =
+              active?['stage']?.toString() ??
+              switch (batch?['status']) {
+                'assembling' => 'Building Complete Highlights…',
+                'assembly_failed' => 'Complete Highlights needs attention.',
+                'completed' => 'All videos processed',
+                _ => 'Waiting for the next video',
+              };
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Processing queue', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 16),
+                  if (active != null) ...[
+                    Text(
+                      'Video ${clips.indexOf(active) + 1} of ${clips.length}',
+                      style: theme.textTheme.labelLarge,
+                    ),
+                    Text(
+                      active['name'].toString(),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                  Text(stage),
+                  if (_isWorking(active)) ...[
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: _fraction(active),
+                      semanticsLabel: 'Current video progress',
+                    ),
+                    const SizedBox(height: 4),
+                    Text('${(_fraction(active) * 100).round()}%'),
+                  ] else if (batch?['status'] == 'assembling') ...[
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(
+                      semanticsLabel: 'Building Complete Highlights',
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  Text(
+                    '${queued.length} in queue',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  if (next != null) Text('Up next: ${next['name']}'),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _progressBar(
     String label,
     int pending,
     Map<String, dynamic>? active,
     Object? status,
   ) {
-    final busy =
-        active?['status'] == 'queued' ||
-        active?['status'] == 'detecting_teams' ||
-        active?['status'] == 'processing';
+    final busy = _isWorking(active);
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    pending > 0 ? '$label · $pending in queue' : label,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                if (busy || status == 'assembling') ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: busy ? _fraction(active) : null,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (_queueModalEnabled) ...[
+            const SizedBox(width: 12),
+            const Icon(
+              Icons.keyboard_arrow_up,
+              semanticLabel: 'Open processing queue',
+            ),
+          ],
+        ],
+      ),
+    );
     return Material(
       color: Theme.of(context).colorScheme.surface,
       elevation: 4,
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  pending > 0 ? '$label · $pending in queue' : label,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              if (busy || status == 'assembling') ...[
-                const SizedBox(height: 8),
-                LinearProgressIndicator(
-                  value: busy ? (_percent(active) / 100).clamp(0.0, 1.0) : null,
-                ),
-              ],
-            ],
-          ),
-        ),
+        child: _queueModalEnabled
+            ? InkWell(onTap: _showQueue, child: content)
+            : content,
       ),
     );
   }
